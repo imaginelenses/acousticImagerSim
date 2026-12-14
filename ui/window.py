@@ -225,9 +225,7 @@ class AcousticImagerWindow(QMainWindow):
             self.source_toggle.isChecked(),
             palette=self.palette_combo.currentText(),
         )
-        self.passband_slider.set_spectrum(
-            *self.controller.spectrum_db(self.passband_slider.minimum_value() * 1000.0,
-                                         self.passband_slider.maximum_value() * 1000.0))
+        self.passband_slider.set_spectrum(*self.controller.spectrum_db())
         self._show_frame(frame)
         cache = self.controller.cached_map_count
         self.status_label.setText(

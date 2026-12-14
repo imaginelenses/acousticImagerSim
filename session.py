@@ -117,9 +117,9 @@ class ImagingSession:
         frame = draw_peaks(frame, self.detected_peaks, image_power.shape)
         return draw_db_colorbar(frame, min_db_spl, max_db_spl, palette) if colorbar else frame
 
-    def spectrum_db(self, low_hz: float, high_hz: float) -> tuple[np.ndarray, np.ndarray]:
-        """In-view dB SPL spectrum (peak over the camera's scan grid) for the plot."""
-        return self.imager.spectrum_db(low_hz, high_hz)
+    def spectrum_db(self) -> tuple[np.ndarray, np.ndarray]:
+        """Raw mic-averaged dB SPL spectrum of the current block, for the plot."""
+        return self.imager.spectrum_db()
 
     def faceplate_image(self, size: int = 700) -> np.ndarray:
         return render_faceplate_image(self.array, size)

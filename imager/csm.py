@@ -35,3 +35,16 @@ def compute_csm(
     frequencies = fft.rfftfreq(block_size, d=1.0 / sample_rate)
     return csm, frequencies, starts.size
 
+
+def compute_autospectrum(
+    microphone_signals: np.ndarray, block_size: int = 512, overlap: float = 0.5
+) -> np.ndarray:
+    """Welch mean-square spectrum per FFT bin, averaged over all microphones."""
+
+    signals = np.asarray(microphone_signals, dtype=float)
+    hop = max(1, int(block_size * (1.0 - overlap)))
+    starts = np.arange(0, signals.shape[1] - block_size + 1, hop)
+    window = np.hanning(block_size)
+    blocks = np.stack([signals[:, start : start + block_size] for start in starts], axis=1)
+    spectra = fft.rfft(blocks * window[None, None, :], axis=2) / (np.linalg.norm(window) + np.finfo(float).tiny)
+    return np.mean(np.abs(spectra) ** 2, axis=(0, 1))

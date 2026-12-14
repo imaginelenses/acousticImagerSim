@@ -170,6 +170,18 @@ class BoundaryTests(unittest.TestCase):
         for peak in session.detected_peaks[1:]:
             self.assertGreaterEqual(np.hypot(peak.row - first.row, peak.col - first.col), 90)
 
+    def test_spectrum_is_raw_microphone_power(self):
+        session = ImagingSession.create_default()
+        freqs, first = session.spectrum_db()
+        session.move_camera(yaw=-1.5)
+        _, turned = session.spectrum_db()
+        peak = freqs[np.argmax(np.where((freqs > 10_000) & (freqs < 20_000), first, -np.inf))]
+        self.assertTrue(14_000 <= peak <= 17_000)
+        self.assertEqual(first.shape, freqs.shape)
+        # Raw mic power is not directional: turning the camera barely changes it.
+        band = (freqs > 25_000) & (freqs < 35_000)
+        self.assertLess(abs(first[band].max() - turned[band].max()), 1.0)
+
     def test_renderer_and_faceplate(self):
         renderer = SceneRenderer(ShoeboxRoom(), PinholeCamera())
         pose = RigidPose.identity((0, 0, -1.25)).moved(yaw=.55, pitch=.2)

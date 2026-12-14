@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .camera import PinholeCamera
-from .csm import compute_csm
+from .csm import compute_autospectrum, compute_csm
 from .grid import ScanGrid
 
 REFERENCE_PRESSURE_PA = 20e-6
@@ -47,6 +47,7 @@ class AcousticImager:
         self.csm: np.ndarray | None = None
         self.frequencies_hz: np.ndarray | None = None
         self.block_count = 0
+        self._autospectrum: np.ndarray | None = None
         self._map_cache: dict[int, np.ndarray] = {}
         self.set_focus(2.3)
 
@@ -70,6 +71,7 @@ class AcousticImager:
             signals, self.sample_rate, self.block_size, self.overlap, self.diagonal_removal
         )
         self._map_cache.clear()
+        self._autospectrum = compute_autospectrum(signals, self.block_size, self.overlap)
 
     def pixel_to_grid_index(self, pixels: np.ndarray) -> np.ndarray:
         """Map camera pixels to row/column indices on the scan grid."""
@@ -137,19 +139,16 @@ class AcousticImager:
         with np.errstate(divide="ignore"):
             return 10.0 * np.log10(power / REFERENCE_PRESSURE_PA**2)
 
-    def spectrum_db(self, low_hz: float, high_hz: float) -> tuple[np.ndarray, np.ndarray]:
-        """Return per-bin peak dB SPL over the scan grid, i.e. only what is in view.
+    def spectrum_db(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return FFT frequencies and the raw mic-averaged power spectrum in dB SPL per bin.
 
-        Sources outside the camera field of view reach this spectrum only as
-        beamformer sidelobes, unlike a plain omnidirectional microphone spectrum.
+        This is not beamformed: it is the mean autospectrum of the active
+        microphones, independent of the camera view, passband and display range.
         """
-        bins = self.frequency_bin_indices(low_hz, high_hz)
-        if not bins.size or self.frequencies_hz is None:
-            return np.empty(0), np.empty(0)
-        peak = np.array([np.max(self.bin_power_map(int(i))) for i in bins])
-        with np.errstate(divide="ignore", invalid="ignore"):
-            level = 10.0 * np.log10(np.maximum(peak, 0.0) / REFERENCE_PRESSURE_PA**2)
-        return self.frequencies_hz[bins], level
+        if self.frequencies_hz is None or self._autospectrum is None:
+            raise RuntimeError("process() must be called before spectrum_db()")
+        with np.errstate(divide="ignore"):
+            return self.frequencies_hz, 10.0 * np.log10(self._autospectrum / REFERENCE_PRESSURE_PA**2)
 
     @property
     def cached_map_count(self) -> int:

@@ -193,7 +193,9 @@ class RangeSelector(QWidget):
 class FrequencyResponseSelector(RangeSelector):
     """Frequency-response plot (dB SPL per bin) with a draggable passband box."""
 
-    DYNAMIC_RANGE_DB = 60.0
+    # Fixed absolute scale (typical MEMS measurement range) so the plot never renormalizes.
+    FLOOR_DB = 20.0
+    CEILING_DB = 120.0
 
     def __init__(self, minimum: float = 10, maximum: float = 45, low: float = 25,
                  high: float = 35, min_span: float = 1, parent: QWidget | None = None) -> None:
@@ -211,8 +213,7 @@ class FrequencyResponseSelector(RangeSelector):
         shown = (self._khz >= self._minimum) & (self._khz <= self._maximum)
         if shown.sum() < 2:
             return
-        top = float(self._db[shown].max()) + 3.0
-        bottom = top - self.DYNAMIC_RANGE_DB
+        top, bottom = self.CEILING_DB, self.FLOOR_DB
         xs = rect.left() + (self._khz[shown] - self._minimum) / (self._maximum - self._minimum) * rect.width()
         ys = rect.bottom() - np.clip((self._db[shown] - bottom) / (top - bottom), 0, 1) * rect.height()
         outline = QPolygonF([QPointF(rect.left(), rect.bottom())]
