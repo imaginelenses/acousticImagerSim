@@ -2,4 +2,3 @@ numpy>=1.26
 scipy>=1.11
 Pillow>=10.0
 PySide6>=6.6
-open3d>=0.18

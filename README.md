@@ -1,73 +1,236 @@
 # Virtual Acoustic Imager - Phase 1
 
-Physics-based 64-channel virtual acoustic camera for Apple Silicon. The beamformer
-only receives simulated microphone signals and the array geometry; it never receives
-ground-truth source positions.
+An event-driven, simulated 64-channel acoustic camera. The imager operates in
+device coordinates and knows neither the room nor the source positions. It
+receives microphone signals, device geometry, and camera/focus settings. The
+display is a simulated wireframe camera view, not a physical camera feed.
 
-## Coordinate system
+## Install and run
 
-The imager uses a right-handed camera frame:
-
-- `+X`: image right
-- `+Y`: image up
-- `+Z`: camera viewing direction
-
-The 91 x 87 mm faceplate lies at local `Z=0`, with the pinhole camera at the origin.
-The room is 5 x 4 x 3 m. The camera starts at `(0, 0, -1.25)` looking along `+Z`.
-
-## Install
-
-Python 3.11 or 3.12 on macOS ARM64 is recommended.
+Python 3.10 or later is required. NumPy, SciPy, Pillow, and PySide6 need wheels
+or compatible builds for your platform and Python version.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
 python -m pip install -r requirements.txt
+python main.py
 ```
 
-Open3D wheels are used for 3D inspection. The signal-processing core and headless
-preview remain functional if Open3D is unavailable.
-
-## Run
-
-Interactive desktop view:
+For headless use without Qt, install just the core package:
 
 ```bash
-python app.py
+python -m pip install .
+python main.py --preview preview.png
 ```
 
-Headless preview (useful before UI dependencies are installed):
-
-```bash
-python app.py --preview preview.png
-```
+`python -m pip install '.[ui]'` installs the desktop extra. When running from
+another directory, provide the path to `main.py`, for example
+`python /path/to/acoustic_imager/main.py --preview preview.png`; the installed
+`acoustic-imager` command also works independently of the working directory.
+Use `--seed 42` to choose a repeatable scene/noise seed and `--steps 2` to
+advance two blocks before displaying or saving the frame.
 
 Controls:
 
-- Drag the view to pan/tilt.
-- `WASD` translates, `Q/E` moves vertically, arrow keys rotate.
-- Frequency sliders change the cached FFT-bin aggregation only.
-- dB controls recolor the current map and do not rerun audio synthesis.
-- Source markers start hidden for blind inspection.
+- Drag to rotate; `WASD` moves horizontally/forward/backward, `Q/E` moves
+  vertically, and arrow keys rotate.
+- The passband handles select 10–45 kHz. Min dB and Max dB set the shared
+  20–120 dB SPL display scale, with a minimum 3 dB gap.
+- Focus moves the acoustic scan plane; reflection order selects direct sound
+  or first-/second-order image sources. Source markers are initially hidden.
+- Reset camera restores the original device pose.
+
+## Program flow
+
+1. `main.py` creates an `ImagingSession` and either saves a preview or launches
+   the Qt event loop. There is no simulation loop or background worker.
+2. The session builds the device array and camera, and creates the room,
+   sources, and initial pose in the simulation. The illustrative 91 x 87 mm
+   faceplate has 64 active microphones from the JSON mask and visual-only dimples.
+3. `AcousticEnv.reset()` returns an observation containing microphone signals,
+   sample rate, and block start time. Separate `info` contains privileged pose
+   and source information for the renderer and tests.
+4. The simulator transforms microphone locations into room space, finds direct
+   and reflected image-source paths, and evaluates each source sinusoid with
+   the exact fractional propagation delay and distance attenuation. Sources are
+   seeded sums of sinusoids evaluated at absolute sample times: adjacent
+   blocks are continuous, not repetitions of a saved burst.
+5. Only the microphone signals cross into `AcousticImager.process()`. The
+   imager computes Welch cross-spectral matrices, then evaluates cached
+   spherical delay-and-sum mean-square pressure maps on a 48 x 64 device-frame
+   focus plane. Band powers are summed before conversion to dB SPL, using
+   20 micropascals as the reference; maps are never normalized to their peaks.
+6. The session bilinearly interpolates the signed linear power estimate to
+   camera resolution, clips negative estimates to zero, then converts to SPL
+   and overlays the heatmap. Cyan
+   acoustic markers are found from local maxima of that displayed in-band
+   power map; optional orange ground-truth markers are drawn separately. The GUI
+   adds a dB SPL colorbar; the headless PNG omits the colorbar.
+
+Min defaults to **62 dB SPL** and Max to **80 dB SPL**, on the same scale for
+every passband. Pixels below Min are transparent; values at or above Max use
+the top palette color. There is no additional display floor. The colorbar
+remains fixed when the passband changes. Up to six cyan peak markers show
+levels in dB SPL at the array, with approximately one main-lobe width of
+separation estimated using the in-band power-weighted frequency; sidelobes
+can still be detected. "Show source markers" enables
+orange ground-truth markers for validation and does not affect detection.
+SPL values assume source and microphone sample amplitudes represent pascals;
+the simulation is not hardware-calibrated.
+
+Diagonal removal suppresses uncorrelated microphone noise but can produce
+negative power estimates away from sources; these are clipped after
+interpolation, not interpreted as physical negative pressure power. Very low
+Min settings can reveal windowing leakage, microphone noise, and sidelobes
+even in bands with no simulated source. A bright color also indicates values
+above Max, not necessarily a strong source: increase Max to distinguish them.
+The GUI selects the passband on a live frequency-response plot (array-mean
+dB SPL spectrum) and Min/Max on a dB axis whose box shows the palette; both
+draggable boxes share the `RangeSelector` base, and a Heatmap dropdown picks
+Grayscale, Ironbow or Blue-Red. The 20–120 dB selector bounds are practical display choices, not a measured
+microphone noise floor or device specification; the imager API does not
+apply that floor.
+
+```text
+                       Simulation (room, source positions, pose)
+                         |                         |
+              microphone observation          privileged info
+                         |                         |
+                         v                         v
+Device geometry --> Blind imager             Optical room renderer
+                    (CSM + DAS maps)                |
+                         |                          |
+                         +-----> heatmap blend <----+
+                                      |
+                                preview / UI
+```
+
+The device frame is right-handed: +X is image right, +Y is image up, and +Z is
+the camera viewing direction. The camera is at the faceplate origin (`Z=0`).
+The room is 5 x 4 x 3 m, with the initial device pose at `(0, 0, -1.25)`.
+
+### Recalculation policy
+
+| Action | Work |
+| --- | --- |
+| Move, rotate, reset camera, or change reflection order | Advance source time by one 0.07 s block, synthesize new microphone signals, recompute CSM, then calculate requested frequency maps. |
+| Change focus | Reuse the current CSM, rebuild the scan plane, and clear the spatial map cache. |
+| Change passband | Reuse the CSM and cached frequency maps; compute any newly requested bins without changing the color reference. |
+| Change dB controls or source markers | Reuse the acoustic map and redraw the display. |
+| No interaction | No new source block or acoustic calculation. |
+
+Sound is mathematical only: there is no audible playback. The pose is constant
+within each block and changes instantaneously between blocks; Doppler effects
+are not modeled. Because processing is synchronous, expensive changes can
+briefly block the interface, especially at higher reflection orders.
+
+## Library use
+
+```python
+from imager import AcousticImager, PinholeCamera, build_spiral_array
+
+array = build_spiral_array()
+camera = PinholeCamera()
+imager = AcousticImager(array.active_coords_m, 96_000, camera)
+imager.set_focus(2.3)
+imager.process(microphone_signals)  # shape: (64, samples), pressure in pascals
+map_db_spl = imager.power_map_db(25_000, 35_000)
+```
+
+`simulation.AcousticEnv.reset(seed)` and `.step(action)` return `(observation,
+info)`. Pass only `observation["mic_signals"]` to the imager; `info` contains
+ground truth. `step(None)` advances sound without moving the device; an action
+may include `yaw`, `pitch`, and `local_delta`. Environment source positions
+are fixed in this phase.
+
+## Array and scene
+
+This is a generic imager, not a replica of any particular product. The
+active microphones are a fixed pattern: [`imager/occupancy_mask.json`](./imager/occupancy_mask.json)
+marks which nodes of a 13-arm x 14-node logarithmic-spiral lattice hold a
+microphone. The loader rejects any mask that is not binary or does not have
+exactly 64 active entries; the other 118 nodes are cosmetic dimples. There is
+no randomness.
+
+`NODE_SPACING_M` (3.5 mm) in [`imager/array.py`](./imager/array.py) is the
+physical unit of the lattice: the radial distance between consecutive nodes on
+an arm. The shortest alias-free wavelength is two spacings (7 mm, about
+49 kHz in air); `MicArray.min_resolvable_wavelength_m` and
+`max_resolvable_frequency_hz` expose this. The faceplate rectangle is computed
+from the node extents plus a margin, so every node fits. The default geometry
+has a 107 mm maximum aperture and a 4.10 mm minimum active pitch; the 4 mm
+validation is a design constraint, not confirmation of fit for any microphone
+package. Run `python imager/array.py` to plot the layout.
+
+The default scene places one source at 14–17 kHz and another at 22–38 kHz
+with a 30 kHz tone. With the default 62–80 dB SPL display, 10–20 kHz selects
+the first source and 25–35 kHz selects the second. Lowering Min can reveal
+real sidelobes and leakage; markers are not suppressed relative to the peak.
+The GUI's 10–45 kHz range is a practical imaging range for this geometry and
+96 kHz sampling, not a guarantee of equal angular resolution at all frequencies.
+
+### Broadside beam measurements
+
+For the default array, this table uses an ideal plane wave from broadside,
+uniform weights and the active microphone coordinates, sampled every 0.025°
+from 0° to 75° in a horizontal or vertical cut. Width is the full −3 dB width;
+peak sidelobe is the largest response past the first minimum, relative to the
+main peak. This irregular mask has sidelobes near −13 dB; Min dB hides these
+physical sidelobes. This is not the production beamformer or a device
+specification.
+
+| Frequency | Horizontal width | Horizontal sidelobe | Vertical width | Vertical sidelobe |
+| --- | ---: | ---: | ---: | ---: |
+| 10 kHz | 24.90° | −12.56 dB | 20.71° | −19.13 dB |
+| 15 kHz | 16.53° | −12.56 dB | 13.77° | −13.96 dB |
+| 20 kHz | 12.38° | −12.56 dB | 10.31° | −13.77 dB |
+| 30 kHz | 8.24° | −12.56 dB | 6.87° | −13.77 dB |
+| 40 kHz | 6.18° | −12.56 dB | 5.15° | −13.77 dB |
+| 45 kHz | 5.49° | −12.56 dB | 4.58° | −13.77 dB |
+
+## Files and responsibilities
+
+| File | Role |
+| --- | --- |
+| [`main.py`](./main.py) | CLI, seed/step selection, preview, and optional desktop startup. |
+| [`session.py`](./session.py) | Connects simulation observations, blind imaging, rendering, and update/cache policy. |
+| [`imager/__init__.py`](./imager/__init__.py) | Public device-imaging API. |
+| [`imager/array.py`](./imager/array.py) | Fixed spiral geometry from `occupancy_mask.json`, node-spacing unit, validation, and `main()` layout plot. |
+| [`imager/camera.py`](./imager/camera.py) | Device-frame pinhole intrinsics and projection. |
+| [`imager/grid.py`](./imager/grid.py) | Camera-aligned device-frame scan plane. |
+| [`imager/csm.py`](./imager/csm.py) | Welch cross-spectral matrix computation. |
+| [`imager/beamformer.py`](./imager/beamformer.py) | Blind spherical delay-and-sum pressure maps, absolute SPL, and per-bin map caching. |
+| [`simulation/pose.py`](./simulation/pose.py) | Rigid transformations between device and room coordinates. |
+| [`simulation/room.py`](./simulation/room.py) | Shoebox bounds and reflected image-source paths. |
+| [`simulation/sources.py`](./simulation/sources.py) | Deterministic tones and band-limited mathematical noise sources. |
+| [`simulation/propagation.py`](./simulation/propagation.py) | Exact sinusoidal path delays, attenuation, optional baffle, and microphone noise. |
+| [`simulation/env.py`](./simulation/env.py) | Event-driven observations, time progression, pose limits, and privileged metadata. |
+| [`simulation/__init__.py`](./simulation/__init__.py) | Public simulation API. |
+| [`rendering/scene.py`](./rendering/scene.py) | CPU room wireframe and optional source markers. |
+| [`rendering/heatmap.py`](./rendering/heatmap.py) | dB thresholds, heatmap compositing, and colorbar. |
+| [`rendering/peaks.py`](./rendering/peaks.py) | Blind in-band peak detection and acoustic marker drawing. |
+| [`rendering/faceplate.py`](./rendering/faceplate.py) | 2-D faceplate illustration used in the control panel. |
+| [`rendering/__init__.py`](./rendering/__init__.py) | Rendering package marker. |
+| [`ui/widgets.py`](./ui/widgets.py) | `RangeSelector` base with the frequency-response passband and dB sensitivity selectors, plus the mouse-driven viewfinder. |
+| [`ui/window.py`](./ui/window.py) | PySide6 window, controls, and user-event handling. |
+| [`ui/__init__.py`](./ui/__init__.py) | UI package marker; Qt is loaded only when the window is requested. |
+| [`tests/test_physics.py`](./tests/test_physics.py) | Geometry, path phase/reflections, continuity, and localization checks. |
+| [`tests/test_workflow.py`](./tests/test_workflow.py) | Source, dependency boundary, update, rendering, CLI, and UI tests. |
+| [`tests/test_peak_markers.py`](./tests/test_peak_markers.py) | Manual SPL mapping, peak detection, and marker independence. |
+| [`tests/__init__.py`](./tests/__init__.py) | Enables standard unittest discovery. |
+| [`requirements.txt`](./requirements.txt) | Dependencies for the desktop application. |
+| [`pyproject.toml`](./pyproject.toml) | Package metadata, core dependencies, optional UI extra, and CLI entry point. |
+| [`.gitignore`](./.gitignore) | Excludes local environments, caches, and bytecode. |
+| [`gemini-code-1796339513446.md`](./gemini-code-1796339513446.md) | Original engineering handoff; historical context, not the current implementation. |
 
 ## Validation
 
 ```bash
-python tests/verify_phase1.py
+python -m unittest discover -s tests -t . -v
 ```
 
-The verification script checks exact 64/40 geometry counts, the 74-76 mm aperture,
-fractional-delay phase, image sources, free-field projection tracking for rotated
-cameras, independent low/high source selection, and cached display recoloring.
-
-## Modules
-
-- `array_geometry.py`: 104-node deterministic spiral, 64-port occupancy, and
-  Open3D faceplate model.
-- `acoustic_sim.py`: shoebox ISM paths and continuous-delay frequency-domain
-  microphone synthesis.
-- `beamformer.py`: Welch cross-spectral matrices, spherical steering vectors, and
-  cached per-bin camera-plane DAS maps.
-- `scene_renderer.py`: CPU pinhole room preview, heatmap compositing, and Open3D
-  room inspection.
-- `app.py`: PySide6 control surface and UI-independent controller.
+The tests cover geometry, exact fractional phase, reflection paths and a
+secondary reflected hotspot, rotated camera localization, passband isolation, continuity, reproducibility,
+dependency boundaries, recalculation policy, headless preview, and optional
+offscreen Qt startup.
