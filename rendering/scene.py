@@ -1,12 +1,69 @@
-"""CPU wireframe rendering using a shared device camera model."""
+"""Scene rendering using a shared device camera model and ModernGL PBR compressor."""
 from __future__ import annotations
 from collections.abc import Sequence
+from functools import lru_cache
 import numpy as np
 from PIL import Image, ImageDraw
 from imager.camera import PinholeCamera
+from rendering.compressor import CompressorGLRenderer
 from simulation.pose import RigidPose
 from simulation.room import ShoeboxRoom
 from simulation.sources import Source
+
+
+@lru_cache(maxsize=4)
+def _get_gl_renderer(
+    width: int,
+    height: int,
+    room_bounds_key: tuple[float, ...],
+) -> CompressorGLRenderer:
+    """Reuse one ModernGL context, mesh VBO, and texture set per viewport and room."""
+    low = np.asarray(room_bounds_key[:3], dtype=float)
+    high = np.asarray(room_bounds_key[3:], dtype=float)
+    room = ShoeboxRoom(
+        width=float(high[0] - low[0]),
+        height=float(high[1] - low[1]),
+        depth=float(high[2] - low[2]),
+        origin=0.5 * (low + high),
+    )
+    lines = _build_room_lines(room)
+    bounds = (
+        (float(low[0]), float(low[1]), float(low[2])),
+        (float(high[0]), float(high[1]), float(high[2])),
+    )
+    return CompressorGLRenderer(width, height, lines, room_bounds=bounds)
+
+
+def _build_room_lines(room: ShoeboxRoom) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Return room perimeter and grid-line segments in world coordinates."""
+
+    low, high = room.bounds
+    corners = np.asarray(
+        [
+            [x, y, z]
+            for x in (low[0], high[0])
+            for y in (low[1], high[1])
+            for z in (low[2], high[2])
+        ]
+    )
+    edges = []
+    for first in range(len(corners)):
+        for second in range(first + 1, len(corners)):
+            changed = np.count_nonzero(corners[first] != corners[second])
+            if changed == 1:
+                edges.append((corners[first], corners[second]))
+    for x in np.linspace(low[0], high[0], 7)[1:-1]:
+        edges.append((np.asarray([x, low[1], low[2]]), np.asarray([x, low[1], high[2]])))
+        edges.append((np.asarray([x, high[1], low[2]]), np.asarray([x, high[1], high[2]])))
+        edges.append((np.asarray([x, low[1], high[2]]), np.asarray([x, high[1], high[2]])))
+    for y in np.linspace(low[1], high[1], 7)[1:-1]:
+        edges.append((np.asarray([low[0], y, high[2]]), np.asarray([high[0], y, high[2]])))
+    for z in np.linspace(low[2], high[2], 6)[1:-1]:
+        edges.append((np.asarray([low[0], low[1], z]), np.asarray([high[0], low[1], z])))
+        edges.append((np.asarray([low[0], low[1], z]), np.asarray([low[0], high[1], z])))
+        edges.append((np.asarray([high[0], low[1], z]), np.asarray([high[0], high[1], z])))
+    return edges
+
 
 class SceneRenderer:
     """Render a room from shared camera intrinsics and a movable array pose."""
@@ -17,33 +74,7 @@ class SceneRenderer:
 
     def _room_lines(self) -> list[tuple[np.ndarray, np.ndarray]]:
         """Return room perimeter and grid-line segments in world coordinates."""
-
-        low, high = self.room.bounds
-        corners = np.asarray(
-            [
-                [x, y, z]
-                for x in (low[0], high[0])
-                for y in (low[1], high[1])
-                for z in (low[2], high[2])
-            ]
-        )
-        edges = []
-        for first in range(len(corners)):
-            for second in range(first + 1, len(corners)):
-                changed = np.count_nonzero(corners[first] != corners[second])
-                if changed == 1:
-                    edges.append((corners[first], corners[second]))
-        for x in np.linspace(low[0], high[0], 7)[1:-1]:
-            edges.append((np.asarray([x, low[1], low[2]]), np.asarray([x, low[1], high[2]])))
-            edges.append((np.asarray([x, high[1], low[2]]), np.asarray([x, high[1], high[2]])))
-            edges.append((np.asarray([x, low[1], high[2]]), np.asarray([x, high[1], high[2]])))
-        for y in np.linspace(low[1], high[1], 7)[1:-1]:
-            edges.append((np.asarray([low[0], y, high[2]]), np.asarray([high[0], y, high[2]])))
-        for z in np.linspace(low[2], high[2], 6)[1:-1]:
-            edges.append((np.asarray([low[0], low[1], z]), np.asarray([high[0], low[1], z])))
-            edges.append((np.asarray([low[0], low[1], z]), np.asarray([low[0], high[1], z])))
-            edges.append((np.asarray([high[0], low[1], z]), np.asarray([high[0], high[1], z])))
-        return edges
+        return _build_room_lines(self.room)
 
     def project(self, points: np.ndarray, pose: RigidPose) -> np.ndarray:
         """Project room-space points with the camera's current pose."""
@@ -85,17 +116,13 @@ class SceneRenderer:
         sources: Sequence[Source],
         show_sources: bool = True,
     ) -> np.ndarray:
-        """Draw the room and optional known-source markers into an RGB frame."""
+        """Draw the room wireframe and textured compressor into an RGB frame."""
 
-        image = Image.new("RGB", (self.camera.width_px, self.camera.height_px), (15, 19, 27))
-        draw = ImageDraw.Draw(image, "RGB")
-        lines = self._room_lines()
-        for start, end in lines:
-            clipped = self._project_clipped_line(start, end, pose)
-            if clipped is not None:
-                colour = (63, 76, 91) if end[2] == start[2] else (48, 61, 75)
-                draw.line(clipped, fill=colour, width=2)
-        frame = np.asarray(image)
+        bounds_key = tuple(float(v) for v in np.round(self.room.bounds.ravel(), 6))
+        gl_renderer = _get_gl_renderer(
+            self.camera.width_px, self.camera.height_px, bounds_key
+        )
+        frame = gl_renderer.render(self.camera, pose)
         return self.draw_sources(frame, pose, sources) if show_sources else frame
 
     def draw_sources(self, rgb: np.ndarray, pose: RigidPose, sources: Sequence[Source]) -> np.ndarray:

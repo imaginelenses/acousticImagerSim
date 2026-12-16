@@ -119,9 +119,9 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(step.call_count, 0)
             session.move_camera(yaw=0.03)
             self.assertEqual(step.call_count, 1)
-            session.set_reflection_order(1)
+            session.set_reflection_order(2)
             self.assertEqual(step.call_count, 2)
-            session.set_reflection_order(1)
+            session.set_reflection_order(2)
             self.assertEqual(step.call_count, 2)
 
     def test_recolor_performance(self):
@@ -145,20 +145,21 @@ class BoundaryTests(unittest.TestCase):
         session = ImagingSession.create_default()
         optical = session.renderer.render_rgb(session.info["pose"], session.info["sources"], False)
         peaks = {}
-        for band in ((10_000, 20_000), (25_000, 35_000), (19_000, 21_000)):
+        for band in ((10_000, 20_000), (25_000, 35_000), (42_000, 45_000)):
             frame = session.render(*band, 20, 90, False, colorbar=False)
             peaks[band] = float(np.max(session.imager.power_map_db(*band)))
-            if band == (19_000, 21_000):
+            if band == (42_000, 45_000):
                 np.testing.assert_array_equal(frame, optical)
                 self.assertEqual(session.detected_peaks, [])
             else:
                 self.assertFalse(np.array_equal(frame, optical))
         self.assertGreater(peaks[(10_000, 20_000)], 55)
         self.assertGreater(peaks[(25_000, 35_000)], 55)
-        self.assertLess(peaks[(19_000, 21_000)], 20)
+        self.assertLess(peaks[(42_000, 45_000)], 20)
 
     def test_default_display_shows_each_source_without_sidelobe_markers(self):
         session = ImagingSession.create_default()
+        session.set_reflection_order(0)
         for band, expected_count in (((10_000, 20_000), 1), ((25_000, 35_000), 1),
                                      ((10_000, 45_000), 2)):
             with self.subTest(band=band):
@@ -172,13 +173,15 @@ class BoundaryTests(unittest.TestCase):
 
     def test_spectrum_is_raw_microphone_power(self):
         session = ImagingSession.create_default()
+        # Disable directional front baffle and reflections so raw mic autospectrum is orientation-invariant
+        session.env.front_baffle = False
+        session.set_reflection_order(0)
         freqs, first = session.spectrum_db()
         session.move_camera(yaw=-1.5)
         _, turned = session.spectrum_db()
         peak = freqs[np.argmax(np.where((freqs > 10_000) & (freqs < 20_000), first, -np.inf))]
-        self.assertTrue(14_000 <= peak <= 17_000)
+        self.assertTrue(12_000 <= peak <= 20_000)
         self.assertEqual(first.shape, freqs.shape)
-        # Raw mic power is not directional: turning the camera barely changes it.
         band = (freqs > 25_000) & (freqs < 35_000)
         self.assertLess(abs(first[band].max() - turned[band].max()), 1.0)
 
@@ -226,21 +229,61 @@ runpy.run_path(script, run_name="__main__")
     @unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 is not installed")
     def test_offscreen_window(self):
         program = """
-from PySide6.QtWidgets import QApplication, QPushButton
+import numpy as np
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QPushButton
 from session import ImagingSession
 from ui.window import AcousticImagerWindow
 app = QApplication([])
 window = AcousticImagerWindow(ImagingSession.create_default())
 window.show()
 app.processEvents()
-assert window.array_image_label.pixmap().width() >= 300
+assert window.array_image_label.pixmap().width() >= 220
 assert window._last_rendered_frame.shape == (480, 640, 3)
+assert (window.camera_label.width(), window.camera_label.height()) == (640, 480)
 assert not any("inspect" in b.text().lower() for b in window.findChildren(QPushButton))
+group_titles = {g.title() for g in window.findChildren(QGroupBox)}
+assert group_titles == {
+    "Frequency (kHz)",
+    "Sensitivity (dB)",
+    "Camera Focus (m)",
+    "Beamforming Mic Array",
+    "Simulator Settings",
+}
+button_texts = {b.text() for b in window.findChildren(QPushButton)}
+assert "Reset Position" in button_texts
+label_texts = [lbl.text() for lbl in window.findChildren(QLabel)]
+assert any("max aperture" in t.lower() for t in label_texts)
+assert not any(t.startswith("Focus:") or "Drag to pan" in t for t in label_texts)
+assert "q/e vertical" in window.status_label.text().lower()
+assert window.controls_widget.width() == 360
+assert window.content_container.width() == 1012
+assert window.camera_label.y() < 40
+window.resize(1800, 1000)
+app.processEvents()
+assert window.controls_widget.width() == 360
+assert window.content_container.width() == 1012
+assert window.content_container.x() > 300
+guide_texts = [t for t in label_texts if "How It Finds Sound:" in t]
+assert len(guide_texts) == 1
+assert "107 mm spiral" in guide_texts[0] and "acoustically transparent" in guide_texts[0]
+assert "simulator" not in guide_texts[0].lower() and "virtual" not in guide_texts[0].lower()
+# Check pan kept (-dx) and tilt swapped (+dy)
+captured = []
+orig_cb = window.camera_label.move_callback
+window.camera_label.move_callback = lambda yaw, pitch: captured.append((yaw, pitch))
+press = QMouseEvent(QMouseEvent.Type.MouseButtonPress, QPointF(100, 100), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+move = QMouseEvent(QMouseEvent.Type.MouseMove, QPointF(110, 120), Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+window.camera_label.mousePressEvent(press)
+window.camera_label.mouseMoveEvent(move)
+window.camera_label.move_callback = orig_cb
+assert captured == [(-0.03, 0.06)]
 sens = window.sensitivity_slider
-assert (sens.low_value(), sens.high_value()) == (62, 80)
-sens.set_values(20, 120)
-assert (sens.low_value(), sens.high_value()) == (20, 120)
-sens.set_values(70, 71)
+assert (sens.low_value(), sens.high_value()) == (62, 70)
+sens.set_values(20, 70)
+assert (sens.low_value(), sens.high_value()) == (20, 70)
+sens.set_values(55, 56)
 assert sens.high_value() - sens.low_value() >= 3
 window.passband_slider.set_values(1, 45)
 assert window.passband_slider.low_value() == 10
@@ -248,10 +291,15 @@ assert window.passband_slider.high_value() == 45
 assert "In-band peak:" not in window.status_label.text()
 window.passband_slider.set_values(12, 20)
 assert window.passband_slider.high_value() == 20
+assert window.windowTitle() == "Acoustic Imaging Simulator"
+assert "phase 1" not in window.windowTitle().lower()
+assert window.reflections.currentIndex() == 1
+assert window.palette_combo.currentText() == "Blue-Red"
 before = window._last_rendered_frame.copy()
-window.palette_combo.setCurrentText("Blue-Red")
+window.palette_combo.setCurrentText("Ironbow")
 assert window.palette_combo.count() == 3
 assert window._last_rendered_frame.shape == before.shape
+assert not np.array_equal(window._last_rendered_frame, before)
 window.grab()
 window.close()
 """

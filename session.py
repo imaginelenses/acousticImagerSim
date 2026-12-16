@@ -31,6 +31,9 @@ class ImagingSession:
         self.imager.process(self.observation["mic_signals"])
         self._last_band: tuple[float, float] | None = None
         self._last_map: np.ndarray | None = None
+        self._last_optical_rgb: np.ndarray | None = None
+        self._last_image_power: np.ndarray | None = None
+        self._last_image_db: np.ndarray | None = None
         self._band_frequency_hz = 0.0
         self.detected_peaks: list[AcousticPeak] = []
 
@@ -39,7 +42,7 @@ class ImagingSession:
         room = ShoeboxRoom()
         array = build_spiral_array()
         camera = PinholeCamera()
-        pose = RigidPose.identity((0.0, 0.0, -room.depth / 2 + 0.25))
+        pose = RigidPose.identity((0.0, -0.95, -room.depth / 2 + 0.15))
         env = AcousticEnv(room, default_sources(seed=seed), array.active_coords_m, initial_pose=pose)
         imager = AcousticImager(array.active_coords_m, env.sample_rate, camera,
                                  speed_of_sound=env.speed_of_sound)
@@ -50,6 +53,9 @@ class ImagingSession:
         self.imager.process(observation["mic_signals"])
         self._last_band = None
         self._last_map = None
+        self._last_optical_rgb = None
+        self._last_image_power = None
+        self._last_image_db = None
         self.detected_peaks = []
 
     def step(self) -> None:
@@ -69,12 +75,15 @@ class ImagingSession:
             self.step()
 
     def set_focus(self, focus_distance_m: float) -> None:
+        """Rebuild scan-plane steering geometry while reusing the current CSM."""
         if not 0.25 <= focus_distance_m <= 10:
             raise ValueError("focus distance must be between 0.25 and 10 metres")
         if abs(focus_distance_m - self.focus_distance_m) > 1e-9:
             self.imager.set_focus(focus_distance_m)
             self._last_band = None
             self._last_map = None
+            self._last_image_power = None
+            self._last_image_db = None
             self.detected_peaks = []
 
     def render(self, low_hz: float, high_hz: float, min_db_spl: float,
@@ -86,6 +95,8 @@ class ImagingSession:
         if self._last_map is None or self._last_band != band:
             self._last_map = self.imager.signed_power_map(*band)
             self._last_band = band
+            self._last_image_power = None
+            self._last_image_db = None
             indices = self.imager.frequency_bin_indices(*band)
             frequencies = self.imager.frequencies_hz
             if frequencies is None:
@@ -100,10 +111,19 @@ class ImagingSession:
                 float(weights.sum() / denominator) if denominator > 0
                 else self.imager.sample_rate / self.imager.block_size
             )
-        rgb = self.renderer.render_rgb(self.info["pose"], self.info["sources"], False)
-        image_power = resize_power_map(self._last_map, rgb.shape[1], rgb.shape[0])
-        with np.errstate(divide="ignore"):
-            image_map = 10.0 * np.log10(image_power / REFERENCE_PRESSURE_PA**2)
+        if self._last_optical_rgb is None:
+            self._last_optical_rgb = self.renderer.render_rgb(
+                self.info["pose"], self.info["sources"], False
+            )
+        rgb = self._last_optical_rgb
+        if self._last_image_power is None or self._last_image_db is None:
+            self._last_image_power = resize_power_map(self._last_map, rgb.shape[1], rgb.shape[0])
+            with np.errstate(divide="ignore"):
+                self._last_image_db = 10.0 * np.log10(
+                    self._last_image_power / REFERENCE_PRESSURE_PA**2
+                )
+        image_power = self._last_image_power
+        image_map = self._last_image_db
         normalized, alpha = apply_dynamic_range(image_map, min_db_spl, max_db_spl)
         frame = blend_heatmap(rgb, normalized, alpha, palette)
         if show_sources:

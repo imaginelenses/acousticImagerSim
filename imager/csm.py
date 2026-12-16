@@ -3,6 +3,24 @@ from __future__ import annotations
 import numpy as np
 from scipy import fft
 
+def _windowed_spectra(
+    signals: np.ndarray, block_size: int, overlap: float
+) -> tuple[np.ndarray, int]:
+    """Compute Welch-windowed rFFT spectra with shape (mics, blocks, freqs)."""
+    hop = max(1, int(block_size * (1.0 - overlap)))
+    if signals.shape[1] < block_size:
+        raise ValueError("Signal is too short for one Welch block")
+    # Zero-copy strided view across overlapping time segments
+    blocks = np.lib.stride_tricks.sliding_window_view(signals, block_size, axis=1)[:, ::hop, :]
+    n_blocks = blocks.shape[1]
+    if n_blocks == 0:
+        raise ValueError("Signal is too short for one Welch block")
+    window = np.hanning(block_size)
+    norm = np.linalg.norm(window) + np.finfo(float).tiny
+    spectra = fft.rfft(blocks * window[None, None, :], axis=2) / norm
+    return spectra, n_blocks
+
+
 def compute_csm(
     microphone_signals: np.ndarray,
     sample_rate: float,
@@ -19,21 +37,17 @@ def compute_csm(
         raise ValueError("block_size must be between 64, 8192 and the signal length")
     if not 0.0 <= overlap < 1.0:
         raise ValueError("overlap must be in [0, 1)")
-    hop = max(1, int(block_size * (1.0 - overlap)))
-    starts = np.arange(0, signals.shape[1] - block_size + 1, hop)
-    if starts.size == 0:
-        raise ValueError("Signal is too short for one Welch block")
-    window = np.hanning(block_size)
-    blocks = np.stack([signals[:, start : start + block_size] for start in starts], axis=1)
-    spectra = fft.rfft(blocks * window[None, None, :], axis=2)
-    spectra /= np.linalg.norm(window) + np.finfo(float).tiny
-    csm = np.einsum("mbf,nbf->mnf", spectra, spectra.conj(), optimize=True)
-    csm /= starts.size
+
+    spectra, n_blocks = _windowed_spectra(signals, block_size, overlap)
+    # Batched BLAS matrix multiply across frequency bins: C(f) = S(f) @ S(f)^H / n_blocks
+    spec_fmb = np.ascontiguousarray(spectra.transpose(2, 0, 1))
+    csm = np.matmul(spec_fmb, spec_fmb.conj().transpose(0, 2, 1)).transpose(1, 2, 0)
+    csm /= n_blocks
     if diagonal_removal:
         diagonal = np.arange(signals.shape[0])
         csm[diagonal, diagonal, :] = 0.0
     frequencies = fft.rfftfreq(block_size, d=1.0 / sample_rate)
-    return csm, frequencies, starts.size
+    return csm, frequencies, n_blocks
 
 
 def compute_autospectrum(
@@ -42,9 +56,5 @@ def compute_autospectrum(
     """Welch mean-square spectrum per FFT bin, averaged over all microphones."""
 
     signals = np.asarray(microphone_signals, dtype=float)
-    hop = max(1, int(block_size * (1.0 - overlap)))
-    starts = np.arange(0, signals.shape[1] - block_size + 1, hop)
-    window = np.hanning(block_size)
-    blocks = np.stack([signals[:, start : start + block_size] for start in starts], axis=1)
-    spectra = fft.rfft(blocks * window[None, None, :], axis=2) / (np.linalg.norm(window) + np.finfo(float).tiny)
-    return np.mean(np.abs(spectra) ** 2, axis=(0, 1))
+    spectra, _ = _windowed_spectra(signals, block_size, overlap)
+    return np.mean(spectra.real**2 + spectra.imag**2, axis=(0, 1))

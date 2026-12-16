@@ -1,1 +1,1 @@
-"""Rendering package."""
+"""Optical scene, heatmap, peak-marker, and faceplate rendering."""

@@ -1,9 +1,8 @@
-# Virtual Acoustic Imager - Phase 1
+# Acoustic Imaging Simulator
 
 An event-driven, simulated 64-channel acoustic camera. The imager operates in
 device coordinates and knows neither the room nor the source positions. It
-receives microphone signals, device geometry, and camera/focus settings. The
-display is a simulated wireframe camera view, not a physical camera feed.
+receives microphone signals, device geometry, and camera/focus settings.
 
 ## Install and run
 
@@ -11,8 +10,6 @@ Python 3.10 or later is required. NumPy, SciPy, Pillow, and PySide6 need wheels
 or compatible builds for your platform and Python version.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate     # Windows: .venv\Scripts\activate
 python -m pip install -r requirements.txt
 python main.py
 ```
@@ -46,8 +43,8 @@ Controls:
 1. `main.py` creates an `ImagingSession` and either saves a preview or launches
    the Qt event loop. There is no simulation loop or background worker.
 2. The session builds the device array and camera, and creates the room,
-   sources, and initial pose in the simulation. The illustrative 91 x 87 mm
-   faceplate has 64 active microphones from the JSON mask and visual-only dimples.
+   compressor prop, sources, and initial pose in the simulation. The faceplate
+   has 64 active microphones from the JSON mask and visual-only dimples.
 3. `AcousticEnv.reset()` returns an observation containing microphone signals,
    sample rate, and block start time. Separate `info` contains privileged pose
    and source information for the renderer and tests.
@@ -108,7 +105,8 @@ Device geometry --> Blind imager             Optical room renderer
 
 The device frame is right-handed: +X is image right, +Y is image up, and +Z is
 the camera viewing direction. The camera is at the faceplate origin (`Z=0`).
-The room is 5 x 4 x 3 m, with the initial device pose at `(0, 0, -1.25)`.
+The room is 5 x 4 x 3 m, with the initial device pose at
+`(0, -0.95, -1.35)`.
 
 ### Recalculation policy
 
@@ -142,7 +140,7 @@ map_db_spl = imager.power_map_db(25_000, 35_000)
 info)`. Pass only `observation["mic_signals"]` to the imager; `info` contains
 ground truth. `step(None)` advances sound without moving the device; an action
 may include `yaw`, `pitch`, and `local_delta`. Environment source positions
-are fixed in this phase.
+are fixed by default.
 
 ## Array and scene
 
@@ -163,9 +161,11 @@ has a 107 mm maximum aperture and a 4.10 mm minimum active pitch; the 4 mm
 validation is a design constraint, not confirmation of fit for any microphone
 package. Run `python imager/array.py` to plot the layout.
 
-The default scene places one source at 14–17 kHz and another at 22–38 kHz
-with a 30 kHz tone. With the default 62–80 dB SPL display, 10–20 kHz selects
-the first source and 25–35 kHz selects the second. Lowering Min can reveal
+The default scene places a pulsed 12–20 kHz motor-bearing source on the left
+and a continuous 25–40 kHz hose-coupling noise source on the right. The
+compressor placement anchors both sources to identifiable points on the
+rendered asset. With the default 62–70 dB SPL display, 10–20 kHz selects the
+motor source and 25–35 kHz selects the hose source. Lowering Min can reveal
 real sidelobes and leakage; markers are not suppressed relative to the peak.
 The GUI's 10–45 kHz range is a practical imaging range for this geometry and
 96 kHz sampling, not a guarantee of equal angular resolution at all frequencies.
@@ -207,7 +207,9 @@ specification.
 | [`simulation/propagation.py`](./simulation/propagation.py) | Exact sinusoidal path delays, attenuation, optional baffle, and microphone noise. |
 | [`simulation/env.py`](./simulation/env.py) | Event-driven observations, time progression, pose limits, and privileged metadata. |
 | [`simulation/__init__.py`](./simulation/__init__.py) | Public simulation API. |
-| [`rendering/scene.py`](./rendering/scene.py) | CPU room wireframe and optional source markers. |
+| [`rendering/scene.py`](./rendering/scene.py) | Optical room/compressor rendering and optional source markers. |
+| [`rendering/compressor.py`](./rendering/compressor.py) | FBX mesh loading, PBR textures, floor, and ModernGL compressor rendering. |
+| [`simulation/placement.py`](./simulation/placement.py) | Unit conversion and shared asset-to-room coordinate placement. |
 | [`rendering/heatmap.py`](./rendering/heatmap.py) | dB thresholds, heatmap compositing, and colorbar. |
 | [`rendering/peaks.py`](./rendering/peaks.py) | Blind in-band peak detection and acoustic marker drawing. |
 | [`rendering/faceplate.py`](./rendering/faceplate.py) | 2-D faceplate illustration used in the control panel. |
@@ -218,11 +220,11 @@ specification.
 | [`tests/test_physics.py`](./tests/test_physics.py) | Geometry, path phase/reflections, continuity, and localization checks. |
 | [`tests/test_workflow.py`](./tests/test_workflow.py) | Source, dependency boundary, update, rendering, CLI, and UI tests. |
 | [`tests/test_peak_markers.py`](./tests/test_peak_markers.py) | Manual SPL mapping, peak detection, and marker independence. |
+| [`tests/test_compressor.py`](./tests/test_compressor.py) | Compressor asset, placement, rendering, source, and tolerance checks. |
 | [`tests/__init__.py`](./tests/__init__.py) | Enables standard unittest discovery. |
 | [`requirements.txt`](./requirements.txt) | Dependencies for the desktop application. |
 | [`pyproject.toml`](./pyproject.toml) | Package metadata, core dependencies, optional UI extra, and CLI entry point. |
 | [`.gitignore`](./.gitignore) | Excludes local environments, caches, and bytecode. |
-| [`gemini-code-1796339513446.md`](./gemini-code-1796339513446.md) | Original engineering handoff; historical context, not the current implementation. |
 
 ## Validation
 

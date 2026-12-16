@@ -60,6 +60,9 @@ class AcousticImager:
             self.grid.points_local[:, None, :] - self.microphone_coords_local_m[None, :, :],
             axis=2,
         )
+        # Precompute frequency-independent spherical 1/r normalization weights
+        inv_r = 1.0 / np.maximum(self.distances_m, 1e-9)
+        self._norm_weights = inv_r / (np.linalg.norm(inv_r, axis=1, keepdims=True) + np.finfo(float).tiny)
         self._map_cache.clear()
 
     def process(self, microphone_signals: np.ndarray) -> None:
@@ -106,16 +109,17 @@ class AcousticImager:
         if not 0 <= bin_index < len(self.frequencies_hz):
             raise IndexError("frequency bin index is out of range")
         wave_number = 2.0 * np.pi * self.frequencies_hz[bin_index] / self.speed_of_sound
-        steering = np.exp(-1j * wave_number * self.distances_m) / np.maximum(self.distances_m, 1e-9)
-        steering /= np.linalg.norm(steering, axis=1)[:, None] + np.finfo(float).tiny
-        power = np.einsum(
-            "pi,ij,pj->p", steering.conj(), self.csm[:, :, bin_index], steering, optimize=True
-        )
+        steering = np.exp(-1j * wave_number * self.distances_m) * self._norm_weights
+        # Re(a^H C a) = Re(sum_m (a^H C)_m a_m); conj(a) = (Re(a), -Im(a)), so Re((a^H C)_m a_m) = pr*ar - pi*ai
+        csm_bin = self.csm[:, :, bin_index]
+        steering_conj = steering.conj()
+        projected = steering_conj @ csm_bin
+        power = np.sum(projected.real * steering.real - projected.imag * steering.imag, axis=1)
         channel_count = len(self.microphone_coords_local_m)
         array_gain = channel_count - 1 if self.diagonal_removal and channel_count > 1 else channel_count
         is_nyquist = self.block_size % 2 == 0 and bin_index == len(self.frequencies_hz) - 1
         one_sided_factor = 1.0 if bin_index == 0 or is_nyquist else 2.0
-        output = (np.real(power) * (one_sided_factor / (self.block_size * array_gain))).reshape(
+        output = (power * (one_sided_factor / (self.block_size * array_gain))).reshape(
             self.grid.rows, self.grid.cols
         )
         self._map_cache[bin_index] = output

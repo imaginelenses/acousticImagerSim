@@ -1,4 +1,4 @@
-"""Command-line entry point for the event-driven virtual acoustic imager."""
+"""Command-line entry point for the Acoustic Imaging Simulator."""
 from __future__ import annotations
 
 import argparse
@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     for _ in range(args.steps):
         session.step()
     if args.preview:
-        Image.fromarray(session.render(25_000, 35_000, 62, 80, False, colorbar=False)).save(args.preview)
+        Image.fromarray(session.render(25_000, 35_000, 62, 70, False, colorbar=False)).save(args.preview)
         print(f"saved {args.preview}")
         return 0
     return run_app(session)

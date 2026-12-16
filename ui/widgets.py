@@ -229,11 +229,11 @@ class FrequencyResponseSelector(RangeSelector):
 class SensitivitySelector(RangeSelector):
     """dB SPL axis whose selected box shows the heatmap palette (Min to Max)."""
 
-    def __init__(self, minimum: float = 20, maximum: float = 120, low: float = 62,
-                 high: float = 80, min_span: float = 3, palette: str = DEFAULT_PALETTE,
+    def __init__(self, minimum: float = 20, maximum: float = 70, low: float = 62,
+                 high: float = 70, min_span: float = 3, palette: str = DEFAULT_PALETTE,
                  parent: QWidget | None = None) -> None:
         self._palette = palette
-        super().__init__(minimum, maximum, low, high, min_span, 1.0, "", 20.0, 90, parent)
+        super().__init__(minimum, maximum, low, high, min_span, 1.0, "", 10.0, 90, parent)
 
     def set_palette(self, palette: str) -> None:
         self._palette = palette
@@ -252,12 +252,13 @@ class SensitivitySelector(RangeSelector):
 
 
 class CameraLabel(QLabel):
-    """Viewport that translates mouse dragging into yaw/pitch input."""
+    """Fixed-size native-resolution viewport translating mouse drag into yaw/pitch."""
 
     def __init__(self, move_callback: Callable[[float, float], None]) -> None:
         super().__init__()
         self.move_callback = move_callback
-        self.setMinimumSize(640, 480)
+        self.setFixedSize(640, 480)
+        self.setScaledContents(False)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFrameShape(QFrame.Shape.Box)
@@ -275,7 +276,8 @@ class CameraLabel(QLabel):
         x, y = event.position().x(), event.position().y()
         previous_x, previous_y = self._drag_start
         self._drag_start = (x, y)
-        self.move_callback((x - previous_x) * -0.003, (y - previous_y) * -0.003)
+        # Pan keeps horizontal drag sign; tilt is inverted for natural scene-drag feel
+        self.move_callback((x - previous_x) * -0.003, (y - previous_y) * 0.003)
 
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
         del _event

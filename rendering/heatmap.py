@@ -11,7 +11,7 @@ PALETTES: dict[str, np.ndarray] = {
     "Blue-Red": np.asarray(
         [[0, 0, 255], [0, 255, 255], [0, 255, 0], [255, 255, 0], [255, 0, 0]], dtype=float),
 }
-DEFAULT_PALETTE = "Ironbow"
+DEFAULT_PALETTE = "Blue-Red"
 
 
 def palette_rgb(values: np.ndarray, palette: str = DEFAULT_PALETTE) -> np.ndarray:
@@ -60,13 +60,21 @@ def blend_heatmap(
     alpha_map: np.ndarray,
     palette: str = DEFAULT_PALETTE,
 ) -> np.ndarray:
-    """Overlay full palette colors where alpha is nonzero."""
+    """Overlay full palette colors only where alpha is nonzero."""
 
     if normalized_heatmap.shape != rgb.shape[:2] or alpha_map.shape != rgb.shape[:2]:
         raise ValueError("heatmap and alpha dimensions must match the camera frame")
-    values = np.clip(normalized_heatmap, 0.0, 1.0)
-    alpha = np.clip(alpha_map, 0.0, 1.0)[..., None]
-    return np.uint8(np.clip(rgb * (1.0 - alpha) + palette_rgb(values, palette) * alpha, 0.0, 255.0))
+    active = alpha_map > 0.0
+    if not np.any(active):
+        return rgb.copy()
+    result = rgb.copy()
+    values = np.clip(normalized_heatmap[active], 0.0, 1.0)
+    alpha = np.clip(alpha_map[active], 0.0, 1.0)[:, None]
+    mapped = palette_rgb(values, palette).astype(float)
+    result[active] = np.uint8(
+        np.clip(rgb[active] * (1.0 - alpha) + mapped * alpha, 0.0, 255.0)
+    )
+    return result
 
 
 def draw_db_colorbar(
