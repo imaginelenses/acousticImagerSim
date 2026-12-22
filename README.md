@@ -153,8 +153,9 @@ no randomness.
 
 `NODE_SPACING_M` (3.5 mm) in [`imager/array.py`](./imager/array.py) is the
 physical unit of the lattice: the radial distance between consecutive nodes on
-an arm. The shortest alias-free wavelength is two spacings (7 mm, about
-49 kHz in air); `MicArray.min_resolvable_wavelength_m` and
+an arm. Two spacings (7 mm, about 49 kHz in air) give a nominal lattice
+reference wavelength, not a strict aliasing limit, because the active mask is
+sparse and irregular; `MicArray.min_resolvable_wavelength_m` and
 `max_resolvable_frequency_hz` expose this. The faceplate rectangle is computed
 from the node extents plus a margin, so every node fits. The default geometry
 has a 107 mm maximum aperture and a 4.10 mm minimum active pitch; the 4 mm
