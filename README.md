@@ -33,7 +33,7 @@ Controls:
 - Drag to rotate; `WASD` moves horizontally/forward/backward, `Q/E` moves
   vertically, and arrow keys rotate.
 - The passband handles select 10–45 kHz. Min dB and Max dB set the shared
-  20–120 dB SPL display scale, with a minimum 3 dB gap.
+  20–70 dB SPL display scale, with a minimum 3 dB gap.
 - Focus moves the acoustic scan plane; reflection order selects direct sound
   or first-/second-order image sources. Source markers are initially hidden.
 - Reset camera restores the original device pose.
@@ -65,7 +65,7 @@ Controls:
    power map; optional orange ground-truth markers are drawn separately. The GUI
    adds a dB SPL colorbar; the headless PNG omits the colorbar.
 
-Min defaults to **62 dB SPL** and Max to **80 dB SPL**, on the same scale for
+Min defaults to **62 dB SPL** and Max to **70 dB SPL**, on the same scale for
 every passband. Pixels below Min are transparent; values at or above Max use
 the top palette color. There is no additional display floor. The colorbar
 remains fixed when the passband changes. Up to six cyan peak markers show
@@ -85,9 +85,17 @@ above Max, not necessarily a strong source: increase Max to distinguish them.
 The GUI selects the passband on a live frequency-response plot (array-mean
 dB SPL spectrum) and Min/Max on a dB axis whose box shows the palette; both
 draggable boxes share the `RangeSelector` base, and a Heatmap dropdown picks
-Grayscale, Ironbow or Blue-Red. The 20–120 dB selector bounds are practical display choices, not a measured
+Grayscale, Ironbow or Blue-Red. The 20–70 dB selector bounds are practical display choices, not a measured
 microphone noise floor or device specification; the imager API does not
 apply that floor.
+
+The spectrum plot uses coherent-gain scaling: a bin-centred tone's peak
+represents its RMS level, but broadband per-bin levels depend on FFT size and
+off-bin tones can read low. For integrated band power, sum the linear
+autospectrum bins and apply the inverse Hann equivalent noise bandwidth
+returned by `window_power_correction`. The beamformer applies this correction
+to each bin before summing its passband. Narrow bands can exclude window
+leakage and therefore report less than a tone's full power.
 
 ```text
                        Simulation (room, source positions, pose)

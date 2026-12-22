@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .camera import PinholeCamera
-from .csm import compute_autospectrum, compute_csm
+from .csm import compute_autospectrum, compute_csm, window_power_correction
 from .grid import ScanGrid
 
 REFERENCE_PRESSURE_PA = 20e-6
@@ -32,6 +32,8 @@ class AcousticImager:
         coords = np.asarray(microphone_coords_local_m, dtype=float)
         if coords.ndim != 2 or coords.shape[1] != 3 or not len(coords):
             raise ValueError("microphone coordinates must have shape (channels, 3)")
+        if diagonal_removal and len(coords) < 2:
+            raise ValueError("diagonal removal requires at least two microphones")
         if sample_rate <= 0 or speed_of_sound <= 0:
             raise ValueError("sample rate and speed of sound must be positive")
         if len(grid_shape) != 2 or min(grid_shape) < 2:
@@ -63,6 +65,16 @@ class AcousticImager:
         # Precompute frequency-independent spherical 1/r normalization weights
         inv_r = 1.0 / np.maximum(self.distances_m, 1e-9)
         self._norm_weights = inv_r / (np.linalg.norm(inv_r, axis=1, keepdims=True) + np.finfo(float).tiny)
+        channel_count = len(self.microphone_coords_local_m)
+        if self.diagonal_removal and channel_count > 1:
+            squared_weights = self._norm_weights**2
+            # Retain the off-diagonal gain for this pixel's spherical amplitudes.
+            cross_gain = 2 * np.sum(
+                squared_weights[:, 1:] * np.cumsum(squared_weights[:, :-1], axis=1), axis=1
+            )
+            self._array_gain = channel_count * cross_gain
+        else:
+            self._array_gain = channel_count
         self._map_cache.clear()
 
     def process(self, microphone_signals: np.ndarray) -> None:
@@ -97,10 +109,12 @@ class AcousticImager:
     def bin_power_map(self, bin_index: int) -> np.ndarray:
         """Return the signed mean-square pressure contribution of one FFT bin.
 
-        Hann-window normalization in ``compute_csm`` preserves the sum of
-        squared spectral magnitudes. Convert that sum to one-sided mean square,
-        then normalize the array gain. With diagonal removal the usual
-        channels-minus-one correction restores the gain for a coherent source.
+        ``compute_csm`` uses coherent-gain normalization, so applying the
+        rFFT one-sided factor converts the CSM amplitude cross-products into
+        line power. The window-power correction then makes that bin contribute
+        the correct integrated mean-square pressure when leakage bins are
+        summed. With diagonal removal, the gain correction accounts for the
+        spherical steering amplitudes at each scan point.
         """
         if self.csm is None or self.frequencies_hz is None:
             raise RuntimeError("process microphone signals before requesting a map")
@@ -115,11 +129,10 @@ class AcousticImager:
         steering_conj = steering.conj()
         projected = steering_conj @ csm_bin
         power = np.sum(projected.real * steering.real - projected.imag * steering.imag, axis=1)
-        channel_count = len(self.microphone_coords_local_m)
-        array_gain = channel_count - 1 if self.diagonal_removal and channel_count > 1 else channel_count
         is_nyquist = self.block_size % 2 == 0 and bin_index == len(self.frequencies_hz) - 1
         one_sided_factor = 1.0 if bin_index == 0 or is_nyquist else 2.0
-        output = (power * (one_sided_factor / (self.block_size * array_gain))).reshape(
+        integrated_bin_scale = one_sided_factor * window_power_correction(self.block_size)
+        output = (power * (integrated_bin_scale / self._array_gain)).reshape(
             self.grid.rows, self.grid.cols
         )
         self._map_cache[bin_index] = output
@@ -146,8 +159,9 @@ class AcousticImager:
     def spectrum_db(self) -> tuple[np.ndarray, np.ndarray]:
         """Return FFT frequencies and the raw mic-averaged power spectrum in dB SPL per bin.
 
-        This is not beamformed: it is the mean autospectrum of the active
-        microphones, independent of the camera view, passband and display range.
+        This is not beamformed or gated by the passband and display range.
+        Changes in microphone signals, including those caused by moving a
+        directional array, can change the spectrum.
         """
         if self.frequencies_hz is None or self._autospectrum is None:
             raise RuntimeError("process() must be called before spectrum_db()")

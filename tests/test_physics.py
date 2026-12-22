@@ -7,6 +7,7 @@ from scipy.signal import find_peaks
 
 from imager import AcousticImager, PinholeCamera, build_spiral_array
 from imager.array import _validate_geometry, load_occupancy_mask
+from imager.csm import compute_autospectrum, compute_csm, window_power_correction
 from simulation import (
     AcousticEnv,
     NoiseSource,
@@ -168,6 +169,77 @@ class PropagationTests(unittest.TestCase):
         self.assertLess(elapsed_ms, 50.0)
 
 
+class SpectralScalingTests(unittest.TestCase):
+    def test_bin_centered_tone_has_block_size_independent_power(self):
+        rms_pa = 0.2
+        for block_size in (256, 512, 1024, 4096):
+            with self.subTest(block_size=block_size):
+                bin_index = block_size // 8
+                times = np.arange(block_size) / RATE
+                tone_hz = bin_index * RATE / block_size
+                signals = np.sqrt(2.0) * rms_pa * np.cos(2.0 * np.pi * tone_hz * times)
+                csm, frequencies, _ = compute_csm(
+                    signals[None, :], RATE, block_size, overlap=0.0
+                )
+                autospectrum = compute_autospectrum(
+                    signals[None, :], block_size, overlap=0.0
+                )
+                self.assertEqual(int(np.argmin(abs(frequencies - tone_hz))), bin_index)
+                self.assertAlmostEqual(2.0 * csm[0, 0, bin_index].real, rms_pa**2, places=6)
+                self.assertAlmostEqual(float(autospectrum[bin_index]), rms_pa**2, places=6)
+                self.assertAlmostEqual(
+                    float(autospectrum.sum() * window_power_correction(block_size)),
+                    rms_pa**2,
+                    places=6,
+                )
+
+    def test_dc_and_nyquist_keep_single_sided_scaling(self):
+        block_size = 512
+        for values in (
+            np.full(block_size, 0.25),
+            0.25 * (-1.0) ** np.arange(block_size),
+        ):
+            autospectrum = compute_autospectrum(values[None, :], block_size, overlap=0.0)
+            relevant_bin = 0 if np.all(values > 0) else block_size // 2
+            self.assertAlmostEqual(float(autospectrum[relevant_bin]), 0.25**2, places=6)
+
+    def test_autospectrum_and_csm_reject_invalid_inputs(self):
+        cases = (
+            (np.zeros(512), 512, 0.5, "channels"),
+            (np.zeros((0, 512)), 512, 0.5, "channels"),
+            (np.zeros((1, 512)), 63, 0.5, "64 and 8192"),
+            (np.zeros((1, 512)), 513, 0.5, "signal length"),
+            (np.zeros((1, 512)), 512, 1.0, "overlap"),
+            (np.zeros((1, 512)), 512, -0.5, "overlap"),
+        )
+        for signals, block_size, overlap, message in cases:
+            for name in ("csm", "autospectrum"):
+                with self.subTest(case=message, function=name):
+                    with self.assertRaisesRegex(ValueError, message):
+                        if name == "csm":
+                            compute_csm(signals, RATE, block_size, overlap)
+                        else:
+                            compute_autospectrum(signals, block_size, overlap)
+
+    def test_odd_length_last_bin_is_doubled(self):
+        block_size = 513
+        samples = np.random.default_rng(42).standard_normal(block_size)
+        window = np.hanning(block_size)
+        expected = 2 * abs(np.fft.rfft(samples * window)[-1] / window.sum()) ** 2
+        actual = compute_autospectrum(samples[None, :], block_size, overlap=0)
+        self.assertAlmostEqual(actual[-1], expected, places=12)
+
+    def test_corrected_broadband_band_power_is_stable_across_block_sizes(self):
+        samples = np.random.default_rng(312).standard_normal(32768)
+        band_powers = []
+        for block_size in (256, 512, 1024):
+            spectrum = compute_autospectrum(samples[None, :], block_size)
+            frequencies = np.fft.rfftfreq(block_size, 1 / RATE)
+            band = (frequencies >= 10_000) & (frequencies <= 20_000)
+            band_powers.append(spectrum[band].sum() * window_power_correction(block_size))
+        self.assertLess(max(band_powers) / min(band_powers), 1.05)
+
+
 class BeamformingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -270,6 +342,32 @@ class BeamformingTests(unittest.TestCase):
         imager.set_focus(3)
         self.assertIs(imager.csm, csm)
         self.assertEqual(imager.cached_map_count, 0)
+
+    def test_diagonal_removal_normalizes_unequal_spherical_amplitudes(self):
+        coords = np.array([[-0.8, 0, 0], [0, 0, 0], [0.8, 0, 0], [0.95, 0, 0]])
+        block_size = 512
+        frequency = 12_000.0
+        imager = AcousticImager(coords, RATE, grid_shape=(3, 3), block_size=block_size)
+        imager.set_focus(0.25)
+        distances = imager.distances_m[4]
+        times = np.arange(4096) / RATE
+        signals = np.sin(2 * np.pi * frequency * (times[None, :] - distances[:, None] / 343))
+        signals /= distances[:, None]
+        bin_index = int(frequency * block_size / RATE)
+        expected = 0.5 * np.mean(1 / distances**2) * window_power_correction(block_size)
+        for remove_diagonal in (False, True):
+            with self.subTest(diagonal_removal=remove_diagonal):
+                imager = AcousticImager(
+                    coords, RATE, grid_shape=(3, 3), block_size=block_size,
+                    diagonal_removal=remove_diagonal,
+                )
+                imager.set_focus(0.25)
+                imager.process(signals)
+                self.assertAlmostEqual(imager.bin_power_map(bin_index)[1, 1], expected, delta=1e-5)
+
+    def test_diagonal_removal_requires_multiple_microphones(self):
+        with self.assertRaisesRegex(ValueError, "at least two microphones"):
+            AcousticImager(np.zeros((1, 3)), RATE, diagonal_removal=True)
 
     def test_spl_is_absolute_and_tracks_signal_amplitude(self):
         imager = AcousticImager(self.array.active_coords_m, RATE, self.camera,
