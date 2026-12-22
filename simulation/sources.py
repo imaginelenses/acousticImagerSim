@@ -1,8 +1,9 @@
 """Repeatable mathematical sources defined at every absolute sample time.
 
-Each source is a sum of sinusoids. Its complex amplitudes allow propagation to
-apply an exact continuous delay to every frequency without block boundaries or
-looped audio buffers. Seeded phases and frequencies give repeatable noise.
+Each source is a sum of sinusoids (pulsed sources add a burst envelope), so it
+can be evaluated at any sample index without looped audio buffers. Propagation
+samples it with history and margin around a block and applies delays by FFT.
+Seeded phases and frequencies give repeatable noise.
 """
 from __future__ import annotations
 

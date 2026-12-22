@@ -129,7 +129,7 @@ class ImagingSession:
         if show_sources:
             frame = self.renderer.draw_sources(frame, self.info["pose"], self.info["sources"])
         # A power-weighted frequency better represents wide bands than their midpoint.
-        cell_width = 2 * np.tan(np.deg2rad(self.imager.camera.fov_x_deg) / 2) / (self.imager.grid.cols - 1)
+        cell_width = 2 * np.tan(np.deg2rad(self.imager.camera.fov_x_deg) / 2) / self.imager.grid.cols
         separation = max(1.0, 0.886 * self.imager.speed_of_sound
                          / (self._band_frequency_hz * self.array.max_active_aperture_m * cell_width))
         separation_px = separation * rgb.shape[1] / self._last_map.shape[1]

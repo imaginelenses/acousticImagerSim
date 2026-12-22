@@ -93,8 +93,11 @@ class AcousticImager:
         pixels = np.atleast_2d(pixels)
         if not np.all(np.isfinite(pixels)):
             raise ValueError("camera pixels must be finite")
-        columns = np.rint(pixels[:, 0] / self.camera.width_px * (self.grid.cols - 1)).astype(int)
-        rows = np.rint(pixels[:, 1] / self.camera.height_px * (self.grid.rows - 1)).astype(int)
+        # Cell i is centred at (i + 0.5) cell widths from the image edge.
+        columns = np.rint(pixels[:, 0] / self.camera.width_px * self.grid.cols - 0.5).astype(int)
+        rows = np.rint(pixels[:, 1] / self.camera.height_px * self.grid.rows - 0.5).astype(int)
+        columns = np.clip(columns, 0, self.grid.cols - 1)
+        rows = np.clip(rows, 0, self.grid.rows - 1)
         return np.column_stack((rows, columns))
 
     def frequency_bin_indices(self, low_hz: float, high_hz: float) -> np.ndarray:

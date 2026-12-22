@@ -15,23 +15,22 @@
 \maketitle
 
 \begin{abstract}
-Acoustic imagers locate faults such as compressed-air leaks and worn bearings by overlaying a map of sound on a camera view. This project simulates such an instrument, using a 64-microphone spiral array to observe ultrasonic faults on an air compressor in a reverberant room. The simulator models sound propagation, reflections, noise, and microphone imperfections, while the imaging pipeline reconstructs source locations without access to the ground truth. In the default scene, selecting a frequency band separates a motor-bearing defect from a hose-coupling air leak.
+Acoustic imagers locate faults such as compressed-air leaks and worn bearings by overlaying a map of sound on a camera view. This project simulates such an instrument, using a 64-microphone spiral array to observe high-frequency faults on an air compressor in a reverberant room. The simulator models sound propagation, reflections, noise, and microphone imperfections, while the imaging pipeline reconstructs source locations without access to the ground truth. In the default scene, selecting a frequency band separates a motor-bearing defect from a hose-coupling air leak.
 \end{abstract}
 
 \section{Introduction}
 An acoustic imager works like a thermal camera for sound, showing where it comes from as a colour map over a video image. This simulator generates multichannel pressure waveforms from a physics-based room model and estimates source locations using only the microphone recordings, nominal array geometry, and device settings.
 
-The default scene places two ultrasonic faults on a rendered air compressor: a pulsed motor-bearing defect (12--20~kHz) on the left and a continuous hose-coupling air leak (25--40~kHz) on the right. The interface follows the operator workflow described in the Fluke acoustic imager manual~\cite{fluke}, with controls for frequency band, sensitivity range (minimum and maximum dB), focus distance, and heatmap palette. Two additional options are specific to the simulator: reflection order and ground-truth markers for validation.
+The default scene places two high-frequency faults on a rendered air compressor: a pulsed motor-bearing defect (12--20~kHz) on the left and a continuous hose-coupling air leak (25--40~kHz) on the right. The interface follows the operator workflow described in the Fluke acoustic imager manual~\cite{fluke}, with controls for frequency band, sensitivity range (minimum and maximum dB), focus distance, and heatmap palette. Two additional options are specific to the simulator: reflection order and ground-truth markers for validation.
 
 \begin{figure*}[!t]
 \centering
-% \includegraphics[width=0.88\textwidth]{assets/writeup_figures/ui-acoustic-imager.png}
-\includegraphics[width=0.88\textwidth]{assets/writeup_figures/ui-acoustic-imager1.jpg}
-\caption{Acoustic imaging simulator viewing an air compressor with two simulated ultrasonic faults: a pulsed motor-bearing defect (12--20~kHz, left) and a continuous hose-coupling air leak (25--40~kHz, right). With the 25--35~kHz band selected, only the leak appears in the heatmap, peaking at 70.0~dB SPL at the 64-microphone array (62--70~dB display range, 2.30~m focus). Right panels, top to bottom: frequency spectrum and band selector, sensitivity range, focus distance, array layout (active microphones in cyan), and display settings.}
+\includegraphics[width=0.88\textwidth]{assets/writeup_figures/ui-acoustic-imager.png}
+\caption{Acoustic imaging simulator viewing an air compressor with two simulated high-frequency faults: a pulsed motor-bearing defect (12--20~kHz, left) and a continuous hose-coupling air leak (25--40~kHz, right). With the 25--35~kHz band selected, the heatmap shows only the leak, peaking at 70.0~dB SPL at the 64-microphone array (62--70~dB display range, 2.30~m focus). Below the camera view is a short user guide. Right panels, top to bottom: frequency spectrum and band selector, sensitivity range, focus distance, array layout (active microphones in cyan), and display settings.}
 \label{fig:ui}
 \end{figure*}
 
-The architecture enforces a strict data-flow boundary between simulated ground truth and blind digital signal processing (DSP). Source waveforms pass through the image-source and air-propagation models. Microphone calibration errors and ambient noise are then added. The imaging module receives only the resulting waveforms, sample rate, and block time, along with the device knowledge and settings above. It computes 50\%-overlapped, Hann-windowed Welch spectra, forms a $64\times64$ cross-spectral matrix (CSM), and evaluates a camera-aligned, near-field delay-and-sum map. Power summed over the selected band is displayed in absolute dB SPL, with cyan markers at the peaks. Automated tests enforce package import boundaries, preventing the imager from accessing the simulation, renderer, or source coordinates.
+The architecture enforces a strict data-flow boundary between simulated ground truth and blind digital signal processing (DSP). Source waveforms pass through the image-source and air-propagation models. Microphone calibration errors and ambient noise are then added. The imaging module receives only the resulting waveforms, along with the sample rate, speed of sound, nominal array geometry, camera model, and operator settings. It computes 50\%-overlapped, Hann-windowed Welch spectra, forms a $64\times64$ cross-spectral matrix (CSM) at each frequency bin, and evaluates a camera-aligned, near-field delay-and-sum map. Power summed over the selected band is displayed in absolute dB SPL, with cyan markers at the peaks. Automated tests enforce package import boundaries, preventing the imager from accessing the simulation, renderer, or source coordinates.
 
 \section{Implementation}
 \subsection{Source Synthesis and Room Propagation}
@@ -43,7 +42,7 @@ x_s[n]=\operatorname{Re}\left\{\sum_{\ell=1}^{L_s}A_{s,\ell}
 
 Band-limited noise sources sum 1,024 seeded random-phase sinusoids across the target band. The bearing defect multiplies this carrier by an exponential burst envelope (143~Hz nominal pulse rate, 2~ms bursts, 0.55~ms decay, timing and amplitude jitter, and 25\% modulation at 47.5~Hz).
 
-Room reflections are simulated in a $5\times4\times3$~m shoebox room using the image-source method (ISM) with a selectable maximum order of 0, 1, or 2 (default 1), giving 1, 7, and 25 total paths, respectively, with default wall absorption $a=0.05$ ($\rho=\sqrt{1-a}\approx0.975$). For path $p$ to microphone $m$ at distance $r_{pm}$ and delay $\tau_{pm}=r_{pm}/c$ ($c=343$~m/s), the transfer function combines path gain $g_p$, cardioid front-baffle directivity $b_{pm}=\frac{1}{2}(1+\cos\gamma_{pm})$ (enabled by default), $1/r_{pm}$ spherical spreading, frequency-domain fractional phase delay, and atmospheric absorption $\alpha(f)$ from the ISO 9613-1 equations, extrapolated to ultrasonic frequencies (approximately 0.16, 0.52, 0.94, and 1.32~dB/m at 10, 20, 30, and 40~kHz for 20~$^\circ$C, 50\% relative humidity, and 101.325~kPa):
+Room reflections are simulated in a $5\times4\times3$~m shoebox room using the image-source method (ISM) with a selectable maximum order of 0, 1, or 2 (default 1), giving 1, 7, and 25 total paths, respectively, with default wall absorption $\alpha_{\mathrm{w}}=0.05$ ($\rho=\sqrt{1-\alpha_{\mathrm{w}}}\approx0.975$). For path $p$ to microphone $m$ at distance $r_{pm}$ and delay $\tau_{pm}=r_{pm}/c$ ($c=343$~m/s), the transfer function combines path gain $g_p$, cardioid front-baffle directivity $b_{pm}=\frac{1}{2}(1+\cos\gamma_{pm})$ (enabled by default), $1/r_{pm}$ spherical spreading, frequency-domain fractional phase delay, and atmospheric absorption $\alpha(f)$ from the ISO 9613-1 equations, extrapolated to ultrasonic frequencies (approximately 0.16, 0.52, 0.94, and 1.32~dB/m at 10, 20, 30, and 40~kHz for 20~$^\circ$C, 50\% relative humidity, and 101.325~kPa):
 \begin{equation}
 H_{pm}(f)=
 \frac{g_p\,b_{pm}}{r_{pm}}\,
@@ -53,7 +52,7 @@ H_{pm}(f)=
 
 Here $g_p=\rho^{k_p}$, where $k_p$ is the number of wall reflections along path $p$, and $\gamma_{pm}$ is the angle between the array's forward axis and the direction from microphone $m$ to the (image) source of path $p$. The paths are summed per microphone, and $\alpha(f)$ is evaluated once per 64-bin FFT block.
 
-Each dry source buffer is padded with pre-delay history and a post-block margin, smoothed with $\sin^4$ edge tapers, and transformed with one real FFT. Multiplying this spectrum by all microphone-path transfer functions via BLAS matrix multiplication and taking a batched inverse FFT applies fractional delays and air absorption across all 64 channels simultaneously.
+Each dry source buffer is padded with pre-delay history and a post-block margin, smoothed with $\sin^4$ edge tapers, and transformed with one real FFT. For each microphone, the per-path transfer functions are summed with a BLAS matrix multiplication. The sum is multiplied by the source spectrum, and a batched inverse FFT applies fractional delays and air absorption across all 64 channels simultaneously.
 
 Each seeded run adds hardware imperfections to the simulation: up to 1~dB gain mismatch, 3~degrees phase mismatch, 0.10~mm in-plane and 0.05~mm normal microphone position offsets, approximately 28~dB SPL white self-noise per microphone (RMS over the full 0--48~kHz Nyquist band), and an approximately 35~dB SPL total-RMS diffuse ambient field (0.5--46.08~kHz) synthesized from 24 Fibonacci-sphere directions (16 random frequencies per direction with a $1/\sqrt{f}$ amplitude tilt). The imager steers strictly using nominal CAD coordinates.
 
@@ -77,14 +76,20 @@ An initial randomly thinned 64-mic mask produced prominent spatial sidelobes and
 \end{figure}
 
 \subsection{Welch CSM, Blind Beamforming, and Peak Detection}
-Each 96~kHz block is split into $K=25$ Hann-windowed segments of $N=512$ samples (L2-normalized window, 50\% overlap, 187.5~Hz bin spacing). Their spectra $\mathbf{x}_k(f)$ across the $M=64$ microphones are averaged to form the Hermitian cross-spectral matrix
+Each 96~kHz block is split into $K=25$ segments of $N=512$ samples with 50\% overlap (hop $H=256$, 187.5~Hz bin spacing). With a symmetric Hann window $w[n]$, segment $k$ of the signal $p_m$ at microphone $m$ has the coherent-gain-normalized spectrum
 \begin{equation}
-\mathbf{C}(f)=\frac{1}{K}\sum_{k=1}^{K}
+X_{mk}(f)=
+\frac{\sum_{n=0}^{N-1}w[n]\,p_m[n+kH]\,e^{-j2\pi fn/f_s}}
+{\sum_{n=0}^{N-1}w[n]}.
+\end{equation}
+Stacking the $M=64$ channels into $\mathbf{x}_k(f)$ gives the Hermitian cross-spectral matrix
+\begin{equation}
+\mathbf{C}(f)=\frac{1}{K}\sum_{k=0}^{K-1}
 \mathbf{x}_k(f)\mathbf{x}_k(f)^H.
 \end{equation}
-Zeroing the diagonal of $\mathbf{C}(f)$ removes the bias from uncorrelated microphone self-noise, and dividing by $M-1$ compensates for the removed terms.
+Its diagonal is set to zero, which removes the bias from uncorrelated microphone self-noise.
 
-A scan grid of 48 rows by 64 columns is placed on the focus plane matching the $640\times480$ camera field of view. For each scan point $\mathbf{q}$ and frequency bin $f$, the beamformer applies unit-normalized near-field spherical steering weights:
+A scan grid of 48 rows by 64 columns is placed on the focus plane matching the $640\times480$ camera field of view, with each point at the centre of an equal image cell. For each scan point $\mathbf{q}$ and frequency bin $f$, the beamformer applies unit-normalized near-field spherical steering weights:
 \begin{equation}
 a_{qm}(f)=
 \frac{1/r_{qm}}{\sqrt{\sum_{\ell=1}^{M}(1/r_{q\ell})^2}}\,
@@ -92,13 +97,21 @@ a_{qm}(f)=
 \end{equation}
 \begin{equation}
 \widehat{P}_q(f)=
-\kappa_f\operatorname{Re}\left\{
-\mathbf{a}_q(f)^H\mathbf{C}(f)\mathbf{a}_q(f)\right\}.
+\frac{\kappa_f}{G_q}\operatorname{Re}\left\{
+\mathbf{a}_q(f)^H\mathbf{C}(f)\mathbf{a}_q(f)\right\},
+\end{equation}
+\begin{equation}
+\kappa_f=s_f\,
+\frac{\left(\sum_n w[n]\right)^2}{N\sum_n w[n]^2},
+\qquad
+G_q=M\Big(1-\sum_{m=1}^{M}|a_{qm}|^4\Big).
 \end{equation}
 
-Here $\kappa_f=2/(N(M-1))$ with $N=512$ and $M=64$ converts the one-sided, window-normalized cross-spectrum to mean-square pressure and applies the diagonal-removal correction (the factor 2 becomes 1 at the DC and Nyquist bins).
+Here $s_f=2$ converts to a one-sided spectrum ($s_f=1$ at the DC and Nyquist bins). The window ratio is the inverse equivalent noise bandwidth, $2(N-1)/(3N)\approx0.665$ bins$^{-1}$, so that summing the bins across a spectral peak does not count its window leakage more than once. $G_q$ restores the gain lost with the diagonal, allowing for the unequal $1/r$ amplitudes; it reduces to $M-1$ for equal weights. For a coherent point source at $\mathbf{q}$, the band sum of $\widehat{P}_q$ is its mean-square pressure averaged over the microphones, provided the band includes the window main lobe.
 
-Per-bin spatial power maps are cached so passband, dB range, palette, or marker changes reuse cached data without recomputing the CSM. Selected passband bins are summed as signed linear power, resized to $640\times480$ via bilinear interpolation, clipped at zero, and converted to absolute dB SPL (relative to $20~\mu$Pa) without per-band auto-normalization. Up to six peaks are marked in cyan, each labelled with its dB SPL level. Candidates must exceed the minimum dB threshold and be local maxima in a $3\times3$ neighbourhood, and any within one main-lobe width of a stronger peak are suppressed. The main-lobe width is computed at a power-weighted representative frequency of the selected band; this frequency is not displayed.
+Per-bin spatial power maps are cached so passband, dB range, palette, or marker changes reuse cached data without recomputing the CSM. Selected passband bins are summed as signed linear power, resized to $640\times480$ via bilinear interpolation, clipped at zero, and converted to absolute dB SPL (relative to $20~\mu$Pa) without per-band auto-normalization. Up to six peaks are marked in cyan, each labelled with its dB SPL level. Candidates must reach the minimum dB threshold and be local maxima in a $3\times3$ neighbourhood of the interpolated map, and any within an estimated main-lobe width, $0.886\,c/(\bar{f}D)$, of a stronger peak are suppressed. Here $D$ is the array aperture and $\bar{f}$ is the power-weighted harmonic-mean frequency of the selected band.
+
+The frequency-response plot is computed separately from the beamformer as $s_f$ times the mean of $|X_{mk}(f)|^2$ over all microphones and segments. A bin-centred tone therefore reads its mean-square pressure in its own bin, whereas band power requires summing the bins and applying the same window ratio.
 
 \section{Relation to Course Topics and Libraries Beyond Class}
 \subsection{Extensions of Course Concepts}
@@ -112,7 +125,7 @@ Per-bin spatial power maps are cached so passband, dB range, palette, or marker 
 \subsection{Libraries and Functions Used Beyond Class}
 \begin{itemize}
 \item \textbf{NumPy:} Batched complex matrix multiplication (\texttt{np.matmul}), broadcasting across microphone, path, and frequency axes, \texttt{np.linalg.norm} for source-microphone distances, and \texttt{sliding\_window\_view} for zero-copy Welch segments.
-\item \textbf{SciPy FFT (\texttt{scipy.fft}):} \texttt{irfft} and zero-padded transform lengths, used to apply propagation delays in the frequency domain.
+\item \textbf{SciPy FFT (\texttt{scipy.fft}):} \texttt{rfft}, \texttt{irfft}, and \texttt{rfftfreq} with zero-padded transform lengths, used for the Welch spectra and to apply propagation delays in the frequency domain.
 \item \textbf{SciPy ndimage (\texttt{scipy.ndimage}):} \texttt{maximum\_filter} and \texttt{label} for 2-D peak detection on the acoustic map.
 \item \textbf{Pillow:} \texttt{Image.resize} for bilinear upsampling of the $48\times64$ power grid, and \texttt{ImageDraw} for peak markers and the colour bar.
 \item \textbf{PySide6:} Live desktop interface with custom-painted range selectors.
@@ -120,9 +133,9 @@ Per-bin spatial power maps are cached so passband, dB range, palette, or marker 
 \end{itemize}
 
 \section{Validation and Limitations}
-Automated unit tests verify single-path phase and spherical amplitude, seamless continuity across adjacent blocks, expected ISM image counts (1, 7, and 25), stronger air absorption at 35~kHz than 15~kHz, 10--20~kHz versus 25--35~kHz source separation, localization within 5~cm for a 40~kHz point source at 1~m, linear 20~dB amplitude scaling, physical sidelobe retention, and independence from ground-truth markers.
+Automated unit tests verify single-path phase and spherical amplitude, seamless continuity across adjacent blocks, expected ISM image counts (1, 7, and 25), stronger air absorption at 35~kHz than 15~kHz, 10--20~kHz versus 25--35~kHz source separation, localization within 5~cm for a 40~kHz point source at 1~m, linear 20~dB amplitude scaling, one-sided scaling at the DC, Nyquist, and odd-length end bins, stable broadband band power across FFT sizes, diagonal-removal normalization for unequal path lengths, physical sidelobe retention, alignment of scan points with image pixels, and independence from ground-truth markers.
 
-Intentional limitations keep the model focused on the core DSP chain: device pose is constant during each 0.07~s block (no Doppler shift), the compressor mesh is acoustically transparent (no occlusion or diffraction), wall reflectivity is frequency-independent, reflections are limited to order 2, conventional delay-and-sum retains finite-aperture sidelobes (no adaptive or deconvolution methods such as MVDR or CLEAN-SC), and dB SPL values are computed on the simulated pressure scale and have not been calibrated against a physical instrument.
+Intentional limitations keep the model focused on the core DSP chain: device pose is constant during each 0.07~s block (no Doppler shift), the compressor mesh is acoustically transparent (no occlusion or diffraction), wall reflectivity is frequency-independent, reflections are limited to order 2, conventional delay-and-sum retains finite-aperture sidelobes (no adaptive or deconvolution methods such as MVDR or CLEAN-SC), diagonal removal can yield negative power estimates that are clipped to zero, and dB SPL values are computed on the simulated pressure scale and have not been calibrated against a physical instrument.
 
 \balance
 \begin{thebibliography}{3}

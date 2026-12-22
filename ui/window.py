@@ -93,7 +93,7 @@ _DEVICE_GUIDE_HTML = """
     &bull; <b>Camera &amp; Range:</b> 640 x 480 video camera with a wide 78&deg; view, focusing cleanly from 0.5 m to 5.0 m away.
   </p>
   <p style="margin: 0 0 10px 0;">
-    &bull; <b>Precision:</b> Pinpoints high-pitched sounds within a 5&deg; to 8&deg; spot while filtering out the microphones' own internal electronic hiss.
+    &bull; <b>Precision:</b> Resolves a spot about 10&deg; to 21&deg; wide at 12 to 20 kHz and 5&deg; to 8&deg; wide at 30 to 45 kHz, while filtering out the microphones' own internal electronic hiss.
   </p>
   <p style="margin: 0 0 10px 0;">
     <b style="color: #46dce6;">Common Uses:</b>

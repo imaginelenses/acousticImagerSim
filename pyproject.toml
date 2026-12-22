@@ -16,5 +16,10 @@ ui = ["PySide6>=6.6"]
 acoustic-imager = "main:main"
 
 [tool.setuptools]
-packages = ["imager", "simulation", "rendering", "ui"]
+packages = ["imager", "simulation", "rendering", "ui", "assets.Compressor"]
 py-modules = ["main", "session"]
+
+# Data files read at runtime; without these a regular install cannot start.
+[tool.setuptools.package-data]
+imager = ["occupancy_mask.json"]
+"assets.Compressor" = ["Compressor.fbx", "*.jpg"]

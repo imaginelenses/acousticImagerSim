@@ -21,7 +21,7 @@ class SceneLike(Protocol):
 
 @dataclass(frozen=True)
 class ShoeboxRoom:
-    """Right-handed room: X right, Y up, Z forward from the camera."""
+    """Left-handed room frame: X right, Y up, Z forward from the camera."""
 
     width: float = 5.0
     height: float = 4.0

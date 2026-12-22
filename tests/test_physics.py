@@ -178,8 +178,12 @@ class SpectralScalingTests(unittest.TestCase):
                 times = np.arange(block_size) / RATE
                 tone_hz = bin_index * RATE / block_size
                 signals = np.sqrt(2.0) * rms_pa * np.cos(2.0 * np.pi * tone_hz * times)
+                # Diagonal removal must be off here: this test has one microphone,
+                # so the CSM is only its diagonal (the channel's own power).
+                # The default (True) would zero the very value being checked.
                 csm, frequencies, _ = compute_csm(
-                    signals[None, :], RATE, block_size, overlap=0.0
+                    signals[None, :], RATE, block_size, overlap=0.0,
+                    diagonal_removal=False,
                 )
                 autospectrum = compute_autospectrum(
                     signals[None, :], block_size, overlap=0.0
@@ -364,6 +368,15 @@ class BeamformingTests(unittest.TestCase):
                 imager.set_focus(0.25)
                 imager.process(signals)
                 self.assertAlmostEqual(imager.bin_power_map(bin_index)[1, 1], expected, delta=1e-5)
+
+    def test_scan_points_project_to_heatmap_cell_centres(self):
+        imager = AcousticImager(self.array.active_coords_m, RATE, self.camera)
+        rows, cols = imager.grid_shape
+        pixels = self.camera.project(imager.grid.points_local).reshape(rows, cols, 2)
+        np.testing.assert_allclose(
+            pixels[0, :, 0], (np.arange(cols) + 0.5) * self.camera.width_px / cols)
+        np.testing.assert_allclose(
+            pixels[:, 0, 1], (np.arange(rows) + 0.5) * self.camera.height_px / rows)
 
     def test_diagonal_removal_requires_multiple_microphones(self):
         with self.assertRaisesRegex(ValueError, "at least two microphones"):

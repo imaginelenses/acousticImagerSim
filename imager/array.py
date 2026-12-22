@@ -7,8 +7,9 @@ There is no randomness: the same mask and parameters always give the same
 geometry.
 
 ``NODE_SPACING_M`` is the physical unit of the lattice: the radial distance
-between two consecutive nodes on an arm. It fixes the outer radius and the
-shortest wavelength the array can sample without spatial aliasing.
+between two consecutive nodes on an arm. It fixes the outer radius and a
+nominal lattice reference wavelength (two spacings). The active mask is sparse
+and irregular, so this is not a strict spatial-aliasing limit.
 
 Run ``python imager/array.py`` to plot the layout.
 """
@@ -74,12 +75,12 @@ class MicArray:
 
     @property
     def min_resolvable_wavelength_m(self) -> float:
-        """Shortest wavelength sampled without aliasing: two node spacings."""
+        """Nominal lattice reference wavelength: two node spacings (not a strict alias limit)."""
         return 2.0 * self.node_spacing_m
 
     @property
     def max_resolvable_frequency_hz(self) -> float:
-        """Highest frequency matching ``min_resolvable_wavelength_m`` in air."""
+        """Frequency whose air wavelength equals ``min_resolvable_wavelength_m``."""
         return SPEED_OF_SOUND_M_S / self.min_resolvable_wavelength_m
 
     @property
@@ -259,9 +260,7 @@ def visualize_mic_array(
     ax.set_ylabel("y (mm)")
     ax.set_title(
         f"Spiral Mic Array — {len(mic_array.active_coords_m)} / {len(mic_array.all_coords_m)} active\n"
-        f"node spacing {mic_array.node_spacing_m * 1e3:.2f} mm → "
-        f"λ_min {mic_array.min_resolvable_wavelength_m * 1e3:.1f} mm "
-        f"({mic_array.max_resolvable_frequency_hz / 1e3:.1f} kHz)"
+        f"node spacing {mic_array.node_spacing_m * 1e3:.2f} mm "
     )
     ax.legend(loc="upper right", frameon=True)
     ax.grid(True, linestyle=":", alpha=0.4)

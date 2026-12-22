@@ -1,5 +1,6 @@
 .DS_Store
 .venv/
+.vscode/
 __pycache__/
 .github/
 *.py[cod]
@@ -7,3 +8,9 @@ build/
 dist/
 *.egg-info/
 *.spp
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.synctex.gz

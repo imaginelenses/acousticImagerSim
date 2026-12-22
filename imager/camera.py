@@ -37,7 +37,7 @@ class PinholeCamera:
         )
 
     def project(self, points_local: np.ndarray) -> np.ndarray:
-        """Project world points into top-left-origin image coordinates."""
+        """Project device-frame points into top-left-origin image coordinates."""
 
         points = np.atleast_2d(points_local)
         local = points
